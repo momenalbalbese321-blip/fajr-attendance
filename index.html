@@ -1,0 +1,293 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام حضور صلاة الفجر</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f4;color:#20332c;font-family:Tahoma,Arial,sans-serif}
+header{background:#173c32;color:white;padding:22px 18px}
+header h2{margin:0 0 7px;font-size:22px}
+header p{margin:0;color:#d4e5db;font-size:13px}
+main{max-width:850px;margin:22px auto;padding:0 13px}
+.card{background:white;border-radius:14px;padding:17px;margin-bottom:15px;box-shadow:0 2px 12px #173c3210}
+h3{margin:0 0 15px}
+input{width:100%;padding:12px;border:1px solid #d7e0da;border-radius:9px;font-size:15px;margin:6px 0 12px}
+button{border:0;border-radius:9px;padding:11px 14px;font-size:14px;font-weight:bold;cursor:pointer}
+.primary{background:#18764e;color:white}
+.secondary{background:#edf2ee;color:#274337}
+.danger{background:#fbe9e9;color:#a62d2d}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.stat{background:#f2f6f3;border-radius:10px;padding:13px;text-align:center}
+.stat strong{display:block;font-size:25px;margin-top:5px}
+.green{color:#18764e}.red{color:#b73535}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.toolbar button{flex:1;min-width:110px}
+.person{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #edf0ed}
+.number{width:27px;color:#7b8981;font-weight:bold}
+.name{flex:1;font-weight:bold;font-size:14px}
+.grade{font-size:11px;color:#89958e}
+.status{display:flex;gap:5px}
+.status button{padding:9px 12px;min-width:43px}
+.present.active{background:#18764e;color:white}
+.absent.active{background:#b73535;color:white}
+.muted{color:#829087;font-size:12px}
+#app{display:none}
+#login{max-width:430px;margin:35px auto}
+#message{margin:12px 0;font-size:13px}
+footer{text-align:center;color:#849087;font-size:12px;padding:20px}
+@media(max-width:450px){
+ .person{gap:5px}.name{font-size:12px}
+ .status button{padding:9px 10px;min-width:38px}
+ .grade{display:none}
+}
+</style>
+</head>
+<body>
+<header>
+<h2>🌙 نظام متابعة صلاة الفجر</h2>
+<p>تسجيل الحضور والغياب اليومي</p>
+</header>
+
+<main>
+<section id="login" class="card">
+<h3>تسجيل دخول المسؤول</h3>
+<label>البريد الإلكتروني</label>
+<input id="email" type="email" placeholder="البريد الإلكتروني">
+<label>كلمة المرور</label>
+<input id="password" type="password" placeholder="كلمة المرور">
+<button class="primary" id="loginBtn" style="width:100%">دخول</button>
+<div id="loginMsg"></div>
+</section>
+
+<section id="app">
+<div class="card">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+<h3>تسجيل الحضور</h3>
+<button class="secondary" id="logoutBtn">خروج</button>
+</div>
+<label>تاريخ الصلاة</label>
+<input type="date" id="date">
+<div class="stats">
+<div class="stat">حاضر<strong class="green" id="presentCount">0</strong></div>
+<div class="stat">غائب<strong class="red" id="absentCount">0</strong></div>
+<div class="stat">لم يسجل<strong id="pendingCount">50</strong></div>
+</div>
+<div class="toolbar">
+<button class="primary" id="allPresent">الكل حاضر</button>
+<button class="secondary" id="clearAll">مسح الحالات</button>
+</div>
+<input id="search" placeholder="🔎 ابحث عن اسم أو رقم...">
+<div id="list"></div>
+<button class="primary" id="saveBtn" style="width:100%;margin-top:18px;padding:15px">
+حفظ الحضور وتنزيل Excel
+</button>
+<div id="saveMsg"></div>
+</div>
+<div class="card">
+<h3>📊 سجل النظام</h3>
+<p class="muted">يتم حفظ السجلات في قاعدة البيانات، ويُنشأ ملف Excel عربي يضم ورقة مستقلة لكل يوم مسجل.</p>
+<button class="secondary" id="exportBtn" style="width:100%">تنزيل ملف Excel لجميع الأيام</button>
+</div>
+</section>
+</main>
+<footer>نظام متابعة صلاة الفجر</footer>
+
+<script>
+const SUPABASE_URL = "https://doifnonffycqqnpqedqg.supabase.co";
+const SUPABASE_KEY = "sb_publishable_5WwKtHgdaxfqHmBT3JETGQ_xS1mYd2k";
+
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let students=[];
+let statuses={};
+let currentUser=null;
+
+const $=id=>document.getElementById(id);
+
+function localDate(){
+ const d=new Date();
+ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+
+function message(id,text,color="#18764e"){
+ $(id).textContent=text;
+ $(id).style.color=color;
+}
+
+async function login(){
+ const email=$("email").value.trim();
+ const password=$("password").value;
+ if(!email||!password){message("loginMsg","أدخل البريد وكلمة المرور","#b73535");return}
+ $("loginBtn").disabled=true;
+ message("loginMsg","جارٍ تسجيل الدخول...");
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ $("loginBtn").disabled=false;
+ if(error){message("loginMsg","تعذر الدخول: "+error.message,"#b73535");return}
+ currentUser=data.user;
+ await startApp();
+}
+
+async function startApp(){
+ $("login").style.display="none";
+ $("app").style.display="block";
+ $("date").value=localDate();
+ const {data,error}=await db.from("students").select("id,full_name,grade").order("id");
+ if(error){
+  message("saveMsg","خطأ في تحميل الطلاب: "+error.message,"#b73535");
+  return;
+ }
+ students=data||[];
+ await loadDay();
+}
+
+async function loadDay(){
+ statuses={};
+ const date=$("date").value;
+ const {data,error}=await db.from("attendance")
+  .select("student_id,status")
+  .eq("attendance_date",date);
+ if(error){message("saveMsg","تعذر تحميل السجل: "+error.message,"#b73535");return}
+ (data||[]).forEach(r=>statuses[r.student_id]=r.status);
+ render();
+}
+
+function render(){
+ const q=$("search").value.trim().toLowerCase();
+ const list=$("list");
+ list.innerHTML="";
+ students.filter(s=>
+  s.full_name.toLowerCase().includes(q)||String(s.id).includes(q)
+ ).forEach(s=>{
+  const status=statuses[s.id];
+  const row=document.createElement("div");
+  row.className="person";
+  const num=document.createElement("span");
+  num.className="number";
+  num.textContent=s.id;
+  const name=document.createElement("div");
+  name.className="name";
+  name.textContent=s.full_name;
+  const grade=document.createElement("span");
+  grade.className="grade";
+  grade.textContent=s.grade||"";
+  const actions=document.createElement("div");
+  actions.className="status";
+  const p=document.createElement("button");
+  p.className="present "+(status==="حاضر"?"active":"secondary");
+  p.textContent="✓";
+  p.title="حاضر";
+  p.onclick=()=>{statuses[s.id]="حاضر";render();};
+  const a=document.createElement("button");
+  a.className="absent "+(status==="غائب"?"active":"secondary");
+  a.textContent="✕";
+  a.title="غائب";
+  a.onclick=()=>{statuses[s.id]="غائب";render();};
+  actions.append(p,a);
+  row.append(num,name,grade,actions);
+  list.append(row);
+ });
+ updateStats();
+}
+
+function updateStats(){
+ const p=Object.values(statuses).filter(x=>x==="حاضر").length;
+ const a=Object.values(statuses).filter(x=>x==="غائب").length;
+ $("presentCount").textContent=p;
+ $("absentCount").textContent=a;
+ $("pendingCount").textContent=students.length-p-a;
+}
+
+async function saveAttendance(){
+ if(students.length===0){message("saveMsg","لا توجد أسماء محملة","#b73535");return}
+ const missing=students.filter(s=>!statuses[s.id]);
+ if(missing.length){
+  message("saveMsg","باقي "+missing.length+" أشخاص لم تحدد حالتهم. أكمل التسجيل أولاً.","#b73535");
+  return;
+ }
+ const date=$("date").value;
+ if(!date){message("saveMsg","اختر التاريخ أولاً","#b73535");return}
+ $("saveBtn").disabled=true;
+ $("saveBtn").textContent="جارٍ الحفظ...";
+ const rows=students.map(s=>({
+  student_id:s.id,
+  attendance_date:date,
+  status:statuses[s.id],
+  recorded_by:currentUser.id
+ }));
+ const {error}=await db.from("attendance").upsert(rows,{
+  onConflict:"student_id,attendance_date"
+ });
+ $("saveBtn").disabled=false;
+ $("saveBtn").textContent="حفظ الحضور وتنزيل Excel";
+ if(error){
+  message("saveMsg","فشل الحفظ: "+error.message,"#b73535");
+  return;
+ }
+ message("saveMsg","تم حفظ الحضور بنجاح. جارٍ تجهيز ملف Excel...");
+ await exportExcel();
+ message("saveMsg","تم الحفظ وتنزيل ملف Excel بنجاح.");
+}
+
+async function exportExcel(){
+ const {data:attendance,error}=await db.from("attendance")
+  .select("student_id,attendance_date,status")
+  .order("attendance_date");
+ if(error){message("saveMsg","تم الحفظ لكن تعذر تجهيز Excel: "+error.message,"#b73535");return}
+ const byDate={};
+ (attendance||[]).forEach(r=>{
+  if(!byDate[r.attendance_date])byDate[r.attendance_date]={};
+  byDate[r.attendance_date][r.student_id]=r.status;
+ });
+ const wb=XLSX.utils.book_new();
+ const dates=Object.keys(byDate).sort();
+ if(!dates.length){message("saveMsg","لا توجد سجلات للتصدير","#b73535");return}
+ dates.forEach(date=>{
+  const records=byDate[date];
+  const present=students.filter(s=>records[s.id]==="حاضر").length;
+  const absent=students.filter(s=>records[s.id]==="غائب").length;
+  const rows=[
+   ["سجل حضور صلاة الفجر"],
+   ["التاريخ",date],
+   ["إجمالي الطلاب",students.length,"الحضور",present,"الغياب",absent],
+   [],
+   ["الرقم","الاسم","الصف","الحالة"]
+  ];
+  students.forEach(s=>{
+   rows.push([s.id,s.full_name,s.grade||"",records[s.id]||"لم يسجل"]);
+  });
+  const ws=XLSX.utils.aoa_to_sheet(rows);
+  ws["!views"]=[{rightToLeft:true}];
+  ws["!cols"]=[{wch:10},{wch:30},{wch:14},{wch:16}];
+  ws["!autofilter"]={ref:`A5:D${5+students.length}`};
+  XLSX.utils.book_append_sheet(wb,ws,date);
+ });
+ XLSX.writeFile(wb,"سجل_حضور_صلاة_الفجر.xlsx");
+}
+
+$("loginBtn").onclick=login;
+$("password").addEventListener("keydown",e=>{if(e.key==="Enter")login()});
+$("logoutBtn").onclick=async()=>{
+ await db.auth.signOut();
+ currentUser=null;
+ $("app").style.display="none";
+ $("login").style.display="block";
+};
+$("date").addEventListener("change",loadDay);
+$("search").addEventListener("input",render);
+$("allPresent").onclick=()=>{students.forEach(s=>statuses[s.id]="حاضر");render()};
+$("clearAll").onclick=()=>{statuses={};render()};
+$("saveBtn").onclick=saveAttendance;
+$("exportBtn").onclick=exportExcel;
+
+async function init(){
+ const {data:{session}}=await db.auth.getSession();
+ if(session){currentUser=session.user;await startApp();}
+}
+init();
+</script>
+</body>
+</html>
